@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>震度5弱以上 リアルタイム地震通知</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', 'Noto Sans JP', sans-serif; -webkit-tap-highlight-color: transparent; }
+        @keyframes emergencyFlash { 0%, 100% { background-color: rgb(15 23 42); } 50% { background-color: rgb(153 27 27); } }
+        .flash-alert { animation: emergencyFlash 0.8s infinite; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col transition-colors duration-300" id="app-body">
+    <header class="bg-slate-800/80 backdrop-blur-md border-b border-slate-700 sticky top-0 z-10">
+        <div class="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-red-600/20 border border-red-500/40 flex items-center justify-center text-red-500">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold leading-tight">地震通知モニター</h1>
+                    <p class="text-xs text-slate-400">震度5弱以上を自動検知・通知</p>
+                </div>
+            </div>
+            <div id="status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold">
+                <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span id="status-text">接続中...</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-6 space-y-6">
+        <div id="alert-banner" class="hidden rounded-2xl bg-red-600 p-5 shadow-2xl shadow-red-900/50 border border-red-400">
+            <div class="flex items-start justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-white text-xs font-bold">
+                        <span>⚠️ 緊急地震情報</span>
+                    </div>
+                    <h2 id="alert-title" class="text-2xl font-bold text-white">震度5強の地震が発生しました</h2>
+                    <p id="alert-detail" class="text-sm text-red-100">震源地: テスト震源 / 発生時刻: --:--</p>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2 shrink-0">
+                    <button id="alert-detail-btn" onclick="openCurrentAlertDetail()" class="px-4 py-2 rounded-xl bg-red-800/80 text-white border border-red-400/50 font-bold text-sm hover:bg-red-800 active:scale-95 transition">詳細を見る</button>
+                    <button onclick="dismissAlert()" class="px-4 py-2 rounded-xl bg-white text-red-700 font-bold text-sm hover:bg-red-50 active:scale-95 transition">閉じる</button>
+                </div>
+            </div>
+        </div>
+
+        <section class="bg-slate-800 rounded-2xl p-5 border border-slate-700 shadow-lg space-y-4">
+            <h2 class="text-sm font-bold text-slate-300 uppercase tracking-wider">通知設定（全デバイス対応）</h2>
+            <div>
+                <button id="btn-notify" onclick="requestNotificationPermission()" class="w-full flex items-center justify-between p-4 rounded-xl bg-slate-700/60 hover:bg-slate-700 border border-slate-600 transition active:scale-[0.98] text-left">
+                    <div>
+                        <div class="font-bold text-sm">デスクトップ/プッシュ通知</div>
+                        <div id="notify-status-text" class="text-xs text-slate-400 mt-0.5">タップして通知を許可</div>
+                    </div>
+                    <span id="notify-icon" class="w-8 h-8 rounded-full bg-slate-600 flex items-center justify-center text-sm">🔔</span>
+                </button>
+            </div>
+            <div class="pt-2 border-t border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
+                <p class="text-xs text-slate-400">※ iPhone (Safari) では「ホーム画面に追加」すると通知が受け取れます。</p>
+                <button onclick="triggerTestAlert()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition active:scale-95 shadow-md">震度5弱のテスト通知を実行</button>
+            </div>
+        </section>
+
+        <section class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 bg-slate-800 p-1 rounded-xl border border-slate-700">
+                    <button id="tab-recent" onclick="switchTab('recent')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-600 text-white transition">最新（リアルタイム）</button>
+                    <button id="tab-history" onclick="switchTab('history')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 transition">直近1年の震度5弱以上 (<span id="history-count">0</span>)</button>
+                </div>
+                <button onclick="fetchRecentEarthquakes()" class="text-xs text-sky-400 hover:text-sky-300 font-medium px-2 py-1 rounded-lg hover:bg-slate-800 transition">手動更新 ↻</button>
+            </div>
+            <div id="quake-list" class="space-y-3">
+                <div class="bg-slate-800/50 rounded-2xl p-8 text-center border border-slate-700/50 text-slate-400 text-sm">最新の地震情報を取得しています...</div>
+            </div>
+        </section>
+    </main>
+
+    <div id="detail-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div class="bg-slate-800 border border-slate-600 rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-slate-700 flex items-center justify-between bg-slate-800/90">
+                <h3 class="font-bold text-base text-slate-100">地震情報の詳細</h3>
+                <button onclick="closeDetailModal()" class="w-8 h-8 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 flex items-center justify-center transition">✕</button>
+            </div>
+            <div id="detail-modal-body" class="p-5 overflow-y-auto space-y-4 text-sm"></div>
+            <div class="p-4 border-t border-slate-700 flex justify-end bg-slate-800/90">
+                <button onclick="closeDetailModal()" class="px-5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm transition">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <footer class="py-4 text-center text-xs text-slate-500 border-t border-slate-800 mt-auto">
+        データ提供: P2P地震情報 API (WebSocket / REST)
+    </footer>
+
+    <script>
+        let isAlertActive = false;
+        let titleInterval = null;
+        const originalTitle = document.title;
+        let ws = null;
+        const processedIds = new Set();
+        let recentQuakes = [];
+        let majorQuakes = [];
+        let currentTab = 'recent';
+        let currentAlertData = null;
+        const reportCounts = {};
+        const WORKER_URL = '';
+        const VAPID_PUBLIC_KEY = '';
+        const scaleMap = {
+            10: { label: '1', bg: 'bg-slate-600', text: 'text-white' },
+            20: { label: '2', bg: 'bg-sky-700', text: 'text-white' },
+            30: { label: '3', bg: 'bg-emerald-600', text: 'text-white' },
+            40: { label: '4', bg: 'bg-amber-500', text: 'text-slate-900' },
+            45: { label: '5弱', bg: 'bg-orange-500', text: 'text-white' },
+            50: { label: '5強', bg: 'bg-orange-600', text: 'text-white' },
+            55: { label: '6弱', bg: 'bg-red-600', text: 'text-white' },
+            60: { label: '6強', bg: 'bg-red-700', text: 'text-white' },
+            70: { label: '7', bg: 'bg-purple-700', text: 'text-white' }
+        };
+
+        document.addEventListener('DOMContentLoaded', function () {
+            updateNotificationUI();
+            registerServiceWorker();
+            fetchRecentEarthquakes();
+            fetchYearlyMajorEarthquakes();
+            connectWebSocket();
+        });
+
+        async function registerServiceWorker() {
+            if (!('serviceWorker' in navigator)) return null;
+            try { return await navigator.serviceWorker.register('./sw.js'); } catch (err) { return null; }
+        }
+
+        function urlBase64ToUint8Array(base64String) {
+            const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+            const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+            const rawData = window.atob(base64);
+            return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
+        }
+
+        async function requestNotificationPermission() {
+            if (!('Notification' in window)) {
+                updateNotificationUI('非対応環境（画面・タブ点滅で通知します）');
+                return;
+            }
+            try {
+                const permission = await Notification.requestPermission();
+                updateNotificationUI();
+                if (permission === 'granted') {
+                    if ('serviceWorker' in navigator && 'PushManager' in window && WORKER_URL && VAPID_PUBLIC_KEY) {
+                        const reg = await registerServiceWorker();
+                        if (reg) {
+                            const subscription = await reg.pushManager.subscribe({
+                                userVisibleOnly: true,
+                                applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+                            });
+                            await fetch(`${WORKER_URL}/subscribe`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(subscription)
+                            });
+                            updateNotificationUI('デバイスのプッシュ通知に登録済み');
+                            return;
+                        }
+                    }
+                    try {
+                        new Notification('地震通知モニター', { body: '震度5弱以上の地震発生時に通知をお届けします。' });
+                    } catch (e) {
+                        updateNotificationUI('画面・タブ点滅での通知が有効です');
+                    }
+                }
+            } catch (err) {
+                updateNotificationUI('制限環境（画面・タブ点滅で通知します）');
+            }
+        }
+
+        function updateNotificationUI(customMessage) {
+            const textEl = document.getElementById('notify-status-text');
+            const iconEl = document.getElementById('notify-icon');
+            const btnEl = document.getElementById('btn-notify');
+            if (customMessage) { textEl.textContent = customMessage; return; }
+            if (!('Notification' in window)) { textEl.textContent = '非対応ブラウザ（画面・タブ点滅で通知）'; return; }
+            if (Notification.permission === 'granted') {
+                textEl.textContent = '許可済み（通知を受け取れます）';
+                textEl.className = 'text-xs text-emerald-400 mt-0.5';
+                iconEl.textContent = '✅';
+                btnEl.classList.add('border-emerald-500/50');
+            } else if (Notification.permission === 'denied') {
+                textEl.textContent = 'ブロック中（ブラウザ設定で解除）';
+                textEl.className = 'text-xs text-red-400 mt-0.5';
+                iconEl.textContent = '⚠️';
+            } else {
+                textEl.textContent = 'タップして通知を許可';
+                textEl.className = 'text-xs text-slate-400 mt-0.5';
+                iconEl.textContent = '🔔';
+            }
+        }
+
+        function connectWebSocket() {
+            updateConnectionStatus('connecting');
+            try {
+                ws = new WebSocket('wss://api.p2pquake.net/v2/ws');
+                ws.onopen = () => updateConnectionStatus('connected');
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.code === 551 && data.earthquake) handleIncomingEarthquake(data, true);
+                    } catch (e) {}
+                };
+                ws.onclose = () => { updateConnectionStatus('reconnecting'); setTimeout(connectWebSocket, 5000); };
+                ws.onerror = () => updateConnectionStatus('error');
+            } catch (e) {
+                updateConnectionStatus('error');
+                setTimeout(connectWebSocket, 5000);
+            }
+        }
+
+        function updateConnectionStatus(state) {
+            const badge = document.getElementById('status-badge');
+            const dot = document.getElementById('status-dot');
+            const text = document.getElementById('status-text');
+            if (state === 'connected') {
+                badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+                text.textContent = 'リアルタイム監視中';
+            } else if (state === 'reconnecting' || state === 'connecting') {
+                badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold';
+                dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+                text.textContent = state === 'reconnecting' ? '再接続中...' : '接続中...';
+            } else {
+                badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold';
+                dot.className = 'w-2 h-2 rounded-full bg-red-400';
+                text.textContent = '接続エラー';
+            }
+        }
+
+        async function fetchRecentEarthquakes() {
+            const listEl = document.getElementById('quake-list');
+            try {
+                const res = await fetch('https://api.p2pquake.net/v2/history?codes=551&limit=50');
+                const items = await res.json();
+                recentQuakes = [];
+                (items || []).forEach(item => {
+                    if (item.id) processedIds.add(item.id);
+                    upsertQuakeToList(recentQuakes, item);
+                    if ((item.earthquake?.maxScale || 0) >= 45) addToMajorQuakes(item);
+                });
+                sortQuakesByTime(recentQuakes);
+                renderQuakeList();
+            } catch (err) {
+                if (currentTab === 'recent') listEl.innerHTML = '<div class="bg-slate-800 rounded-2xl p-6 text-center text-red-400 text-sm">地震情報の取得に失敗しました。</div>';
+            }
+        }
+
+        async function fetchYearlyMajorEarthquakes() {
+            try {
+                const now = new Date();
+                const oneYearAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+                const res = await fetch('https://api.p2pquake.net/v2/jma/quake?limit=100&min_scale=45');
+                const items = await res.json();
+                if (Array.isArray(items)) {
+                    items.forEach(item => {
+                        const eqTime = item.earthquake?.time ? new Date(item.earthquake.time.replace(/\//g, '-')) : null;
+                        if (!eqTime || eqTime >= oneYearAgo) addToMajorQuakes(item);
+                    });
+                    sortQuakesByTime(majorQuakes);
+                    document.getElementById('history-count').textContent = majorQuakes.length;
+                    if (currentTab === 'history') renderQuakeList();
+                }
+            } catch (err) {}
+        }
+
+        function isCompleteEarthquake(item) {
+            const eq = item?.earthquake;
+            const hypo = eq?.hypocenter;
+            if (!eq || !eq.time) return false;
+            if (!hypo || !hypo.name || hypo.name.trim() === '' || hypo.name.includes('不明')) return false;
+            if (typeof hypo.magnitude !== 'number' || hypo.magnitude < 0) return false;
+            if (typeof hypo.depth !== 'number' || hypo.depth < 0) return false;
+            return true;
+        }
+
+        function upsertQuakeToList(list, item) {
+            if (!isCompleteEarthquake(item)) return;
+            const key = item.earthquake.time;
+            const existingIndex = list.findIndex(q => q.earthquake?.time === key);
+            if (existingIndex === -1) list.push(item);
+            else if ((item.points?.length || 0) >= (list[existingIndex].points?.length || 0)) list[existingIndex] = item;
+        }
+
+        function sortQuakesByTime(list) {
+            list.sort((a, b) => (new Date((b.earthquake?.time || b.time || '').replace(/\//g, '-')).getTime() || 0) - (new Date((a.earthquake?.time || a.time || '').replace(/\//g, '-')).getTime() || 0));
+        }
+
+        function addToMajorQuakes(item) {
+            if (!isCompleteEarthquake(item)) return;
+            upsertQuakeToList(majorQuakes, item);
+            document.getElementById('history-count').textContent = majorQuakes.length;
+        }
+
+        function switchTab(tab) {
+            currentTab = tab;
+            document.getElementById('tab-recent').className = tab === 'recent' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-600 text-white transition' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 transition';
+            document.getElementById('tab-history').className = tab === 'history' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-red-600 text-white transition' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 transition';
+            renderQuakeList();
+        }
+
+        function renderQuakeList() {
+            const listEl = document.getElementById('quake-list');
+            const items = currentTab === 'recent' ? recentQuakes : majorQuakes;
+            listEl.innerHTML = '';
+            if (!items || items.length === 0) {
+                listEl.innerHTML = `<div class="bg-slate-800 rounded-2xl p-6 text-center text-slate-400 text-sm">${currentTab === 'recent' ? '最近の地震情報はありません' : '直近1年間に保存された震度5弱以上の地震はありません'}</div>`;
+                return;
+            }
+            items.forEach(item => listEl.appendChild(createEarthquakeCard(item)));
+        }
+
+        function handleIncomingEarthquake(data, isRealtime) {
+            if (data.id && processedIds.has(data.id)) return;
+            if (data.id) processedIds.add(data.id);
+            if (!isCompleteEarthquake(data)) return;
+            const eqTime = data.earthquake.time;
+            reportCounts[eqTime] = (reportCounts[eqTime] || 0) + 1;
+            data.reportNum = reportCounts[eqTime];
+            upsertQuakeToList(recentQuakes, data);
+            sortQuakesByTime(recentQuakes);
+            const maxScale = data.earthquake.maxScale || 0;
+            if (maxScale >= 45) { addToMajorQuakes(data); sortQuakesByTime(majorQuakes); }
+            renderQuakeList();
+            if (isRealtime && maxScale >= 45) {
+                const hypo = data.earthquake.hypocenter.name;
+                const time = data.earthquake.time;
+                const mag = `M${data.earthquake.hypocenter.magnitude.toFixed(1)}`;
+                const depth = `深さ${data.earthquake.hypocenter.depth}km`;
+                const scaleInfo = scaleMap[maxScale] || { label: '5弱以上' };
+                const reportLabel = data.reportNum > 1 ? `【第${data.reportNum}報・更新】` : `【第1報】`;
+                fireAlert(`${reportLabel}震度${scaleInfo.label}`, hypo, time, `${mag} / ${depth}`, data);
+            }
+        }
+
+        function fireAlert(scaleText, hypocenter, time, extraInfo = '', rawData = null) {
+            isAlertActive = true;
+            currentAlertData = rawData;
+            document.getElementById('app-body').classList.add('flash-alert');
+            document.getElementById('alert-title').textContent = `${scaleText}の地震が発生しました`;
+            document.getElementById('alert-detail').textContent = `震源地: ${hypocenter} / 発生時刻: ${time}${extraInfo ? ' / ' + extraInfo : ''}`;
+            document.getElementById('alert-banner').classList.remove('hidden');
+            if (titleInterval) clearInterval(titleInterval);
+            let showAlertTitle = true;
+            titleInterval = setInterval(() => {
+                document.title = showAlertTitle ? `🚨 【${scaleText}】緊急地震通知！` : originalTitle;
+                showAlertTitle = !showAlertTitle;
+            }, 800);
+            if ('Notification' in window && Notification.permission === 'granted') {
+                try {
+                    const notification = new Notification(`【緊急地震通知】${scaleText}`, {
+                        body: `震源地: ${hypocenter}\n発生時刻: ${time}\n${extraInfo ? extraInfo + '\n' : ''}クリックして詳細を確認してください。`,
+                        requireInteraction: true
+                    });
+                    notification.onclick = () => { window.focus(); if (rawData) openDetailModal(rawData); notification.close(); };
+                } catch (e) {}
+            }
+        }
+
+        function openCurrentAlertDetail() { if (currentAlertData) openDetailModal(currentAlertData); }
+
+        function dismissAlert() {
+            isAlertActive = false;
+            document.getElementById('app-body').classList.remove('flash-alert');
+            document.getElementById('alert-banner').classList.add('hidden');
+            if (titleInterval) { clearInterval(titleInterval); titleInterval = null; document.title = originalTitle; }
+        }
+
+        function triggerTestAlert() {
+            const now = new Date();
+            const timeStr = `${now.getFullYear()}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getDate().toString().padStart(2, '0')} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+            fireAlert('震度5弱（テスト）', 'テスト用模擬震源地（東京湾）', timeStr, 'M5.8 / 深さ40km', {
+                id: 'test-' + Date.now(),
+                earthquake: { time: timeStr, maxScale: 45, domesticTsunami: 'None', hypocenter: { name: 'テスト用模擬震源地（東京湾）', magnitude: 5.8, depth: 40 } },
+                points: [{ pref: '東京都', addr: '東京千代田区', scale: 45 }, { pref: '東京都', addr: '東京板橋区', scale: 40 }, { pref: '神奈川県', addr: '横浜中区', scale: 40 }]
+            });
+        }
+
+        function createEarthquakeCard(item) {
+            const eq = item.earthquake || {};
+            const maxScale = eq.maxScale || 0;
+            const scaleInfo = scaleMap[maxScale] || { label: '-', bg: 'bg-slate-700', text: 'text-slate-300' };
+            const hypoName = eq.hypocenter.name;
+            const mag = `M${eq.hypocenter.magnitude.toFixed(1)}`;
+            const depth = `深さ ${eq.hypocenter.depth}km`;
+            const time = eq.time || item.time || '';
+            const reportBadge = item.reportNum ? `<span class="px-1.5 py-0.5 rounded bg-sky-600/30 border border-sky-500/40 text-[10px] font-bold text-sky-300 shrink-0">第${item.reportNum}報</span>` : '';
+            const card = document.createElement('div');
+            card.className = `flex items-center gap-4 p-4 rounded-2xl border ${maxScale >= 45 ? 'border-red-500/70 bg-red-950/30' : 'border-slate-700 bg-slate-800'} transition`;
+            card.innerHTML = `
+                <div class="w-14 h-14 rounded-xl ${scaleInfo.bg} ${scaleInfo.text} flex flex-col items-center justify-center shrink-0 shadow-inner">
+                    <span class="text-[10px] font-medium opacity-80 leading-none">震度</span>
+                    <span class="text-xl font-bold leading-tight mt-0.5">${scaleInfo.label}</span>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                        <h3 class="font-bold text-base truncate text-slate-100">${hypoName}</h3>
+                        ${reportBadge}
+                        ${maxScale >= 45 ? '<span class="px-2 py-0.5 rounded bg-red-600 text-[10px] font-bold text-white shrink-0">警報対象</span>' : ''}
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>${time}</span><span>${mag}</span><span>${depth}</span>
+                    </div>
+                </div>
+                <button class="detail-btn px-3 py-2 rounded-xl bg-slate-700/80 hover:bg-slate-600 text-xs font-bold text-slate-100 border border-slate-600 transition active:scale-95 shrink-0">詳細</button>
+            `;
+            card.querySelector('.detail-btn').addEventListener('click', () => openDetailModal(item));
+            return card;
+        }
+
+        function openDetailModal(item) {
+            const modal = document.getElementById('detail-modal');
+            const body = document.getElementById('detail-modal-body');
+            const eq = item.earthquake || {};
+            const maxScale = eq.maxScale || 0;
+            const scaleInfo = scaleMap[maxScale] || { label: '-', bg: 'bg-slate-700', text: 'text-slate-300' };
+            const tsunamiMap = { None: 'この地震による津波の心配はありません', Unknown: '不明', Checking: '調査中', NonEffective: '若干の海面変動', Watch: '津波注意報が発表中', Warning: '津波警報が発表中' };
+            let pointsHtml = '<p class="text-slate-400 text-xs">各地の震度データはありません</p>';
+            if (Array.isArray(item.points) && item.points.length > 0) {
+                pointsHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + [...item.points].sort((a, b) => (b.scale || 0) - (a.scale || 0)).slice(0, 20).map(p => {
+                    const pScale = scaleMap[p.scale] || { label: '-', bg: 'bg-slate-600', text: 'text-white' };
+                    return `<div class="flex items-center justify-between gap-2 bg-slate-900/60 px-3 py-2 rounded-lg border border-slate-700/70"><span class="text-xs text-slate-200 truncate">${p.pref || ''} ${p.addr || ''}</span><span class="px-2 py-0.5 rounded text-[11px] font-bold ${pScale.bg} ${pScale.text} shrink-0">震度${pScale.label}</span></div>`;
+                }).join('') + '</div>';
+            }
+            body.innerHTML = `
+                <div class="flex items-center gap-4 bg-slate-900/60 p-4 rounded-xl border border-slate-700">
+                    <div class="w-16 h-16 rounded-xl ${scaleInfo.bg} ${scaleInfo.text} flex flex-col items-center justify-center shrink-0">
+                        <span class="text-xs opacity-80 leading-none">最大震度</span>
+                        <span class="text-2xl font-bold leading-tight mt-0.5">${scaleInfo.label}</span>
+                    </div>
+                    <div>
+                        <div class="text-xs text-slate-400">震源地</div>
+                        <div class="text-lg font-bold text-white">${eq.hypocenter?.name || '震源調査中'}</div>
+                        <div class="text-xs text-slate-400 mt-0.5">発生時刻: ${eq.time || item.time || '不明'}</div>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="bg-slate-900/50 p-3 rounded-xl border border-slate-700/80"><div class="text-xs text-slate-400">マグニチュード</div><div class="text-base font-bold text-slate-100 mt-0.5">${eq.hypocenter?.magnitude > 0 ? 'M' + eq.hypocenter.magnitude.toFixed(1) : '不明'}</div></div>
+                    <div class="bg-slate-900/50 p-3 rounded-xl border border-slate-700/80"><div class="text-xs text-slate-400">震源の深さ</div><div class="text-base font-bold text-slate-100 mt-0.5">${eq.hypocenter?.depth >= 0 ? '約' + eq.hypocenter.depth + 'km' : '不明'}</div></div>
+                </div>
+                <div class="bg-slate-900/50 p-3 rounded-xl border border-slate-700/80"><div class="text-xs text-slate-400">津波の心配</div><div class="text-sm font-semibold text-sky-300 mt-0.5">${tsunamiMap[eq.domesticTsunami] || '調査中・情報なし'}</div></div>
+                <div class="space-y-2"><div class="text-xs font-bold text-slate-300">主な観測地点（上位表示）</div>${pointsHtml}</div>
+            `;
+            modal.classList.remove('hidden');
+        }
+
+        function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); }
+    </script>
+</body>
+</html>
